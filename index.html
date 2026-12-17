@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: https://abacus.jasoncameron.dev; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>EM Wrapped</title>
+<style>
+@font-face { font-family: Archivo; src: url(fonts/archivo-latin.woff2) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; }
+html, body { margin: 0; height: 100%; background: #0d0d10; color: #f4f2ec; font-family: Archivo, system-ui, sans-serif; }
+#lock { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; }
+.mark { width: 48px; height: 48px; border-radius: 50%; background: #fff; color: #121212; display: grid; place-items: center; font-weight: 900; font-size: 16px; }
+h1 { margin: 6px 0 2px; font-size: 22px; font-weight: 800; font-stretch: 125%; color: #9a97f5; }
+p { margin: 0; color: #cfcede; font-size: 14px; max-width: 300px; line-height: 1.45; }
+form { display: flex; flex-direction: column; gap: 10px; align-items: center; margin-top: 4px; }
+input { box-sizing: border-box; width: 280px; height: 44px; border-radius: 22px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.06);
+  color: #fff; font: 600 15px/1 ui-monospace, Menlo, Consolas, monospace; text-align: center; letter-spacing: .03em; outline: none; }
+input:focus { border-color: #9a97f5; }
+button { height: 40px; padding: 0 26px; border-radius: 20px; border: 0; background: #fff; color: #111; font: 700 14px Archivo, system-ui, sans-serif; cursor: pointer; }
+.bar { width: 220px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: #9a97f5; transition: width .25s; }
+.err { color: #ff8f87; font-size: 13.5px; min-height: 1.3em; }
+iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="lock">
+  <div class="mark">EM</div>
+  <h1>EM Wrapped 2026</h1>
+  <p id="msg">Enter your password to open your Wrapped.</p>
+  <form id="form" hidden>
+    <input id="pw" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-label="Password" placeholder="Password">
+    <button type="submit">Unlock</button>
+  </form>
+  <div class="bar" id="bar" hidden><i></i></div>
+  <div class="err" id="err" role="alert"></div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const msg = $('msg'), form = $('form'), pw = $('pw'), bar = $('bar'), fill = bar.firstElementChild, err = $('err');
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const KEY = 'em-wrapped-2026-pw'; // this tab only (sessionStorage), so a reload doesn't ask again
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const bytes = (s64) => Uint8Array.from(atob(s64), (c) => c.charCodeAt(0));
+  const store = (v) => { try { if (v) sessionStorage.setItem(KEY, v); else sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ } };
+  if (!(window.crypto && crypto.subtle && window.fetch && window.TextDecoder)) {
+    msg.textContent = "This browser can't open it. Try an up-to-date Chrome, Safari, Edge or Firefox.";
+    return;
+  }
+  const aes = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const open = async (key, data, aad) => new Uint8Array(await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: enc.encode(aad), tagLength: 128 }, key, data.subarray(12)));
+  async function get(path, v, onBytes) {
+    const r = await fetch(path + '?v=' + v, { cache: 'no-cache', credentials: 'omit' });
+    if (!r.ok) throw new Error('net');
+    if (!r.body || !r.body.getReader) { const b = new Uint8Array(await r.arrayBuffer()); onBytes(b.length); return b; }
+    const rd = r.body.getReader(), parts = [];
+    let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+    const out = new Uint8Array(n);
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+
+  async function unlock(P) {
+    err.textContent = ''; form.hidden = true; bar.hidden = false; fill.style.width = '3%';
+    msg.textContent = 'Unlocking…';
+    const keys = await (await fetch('keys.json?t=' + Date.now(), { cache: 'no-store', credentials: 'omit' })).json();
+    const sid = P.slice(0, keys.idLen), slot = P.length > keys.idLen && Object.prototype.hasOwnProperty.call(keys.slots, sid) && keys.slots[sid];
+    if (!slot) throw new Error('pw');
+    const base = await crypto.subtle.importKey('raw', enc.encode(P), 'PBKDF2', false, ['deriveKey']);
+    const kek = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: bytes(slot.s), iterations: keys.iter, hash: 'SHA-256' },
+      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    let grant;
+    try { grant = JSON.parse(dec.decode(await open(kek, bytes(slot.c), 'slot:' + sid))); } catch (e) { throw new Error('pw'); }
+    store(P);
+    // this Wrapped's own magic link, for the end screen's "Copy link" (to open it on another device)
+    window.EM_LINK = location.origin + location.pathname + '#' + P.match(/.{1,4}/g).join('-');
+    count();
+    msg.textContent = grant.user ? 'Hi ' + grant.user.split(' ')[0] + '. Getting your Wrapped ready…' : 'Getting the Wrapped ready…';
+    let got = 0;
+    const tick = (n) => { got += n; fill.style.width = Math.min(100, 3 + (97 * got) / (keys.size || 1)).toFixed(1) + '%'; };
+    const ck = await aes(bytes(grant.core));
+    const [coreBytes, dataBytes] = await Promise.all([
+      get('core.bin', keys.v, tick).then((b) => open(ck, b, 'core')),
+      get(grant.data.file, keys.v, () => {}).then(async (b) => open(await aes(bytes(grant.data.key)), b, 'data:' + grant.data.file)),
+    ]);
+    const C = JSON.parse(dec.decode(coreBytes)), people = JSON.parse(dec.decode(dataBytes)).people;
+    const urls = {}, texts = {};
+    await Promise.all(Object.keys(C.files).map(async (path) => {
+      const f = C.files[path], plain = await open(ck, await get('f/' + f.id + '.bin', keys.v, tick), 'file:' + f.id);
+      if (f.mime === 'text/html') texts[path] = dec.decode(plain);
+      else urls[path] = URL.createObjectURL(new Blob([plain], { type: f.mime }));
+    }));
+    // handed to the Wrapped (it runs in a frame of this page, same origin)
+    window.EM_PRIVATE_JSON = JSON.stringify({ user: grant.user || null, people, team: !!grant.team });
+    window.EM_QS_TEXT = location.search;
+    window.EM_BUNDLE = {
+      packed: Object.keys(C.files),
+      url: (p) => urls[p] || p,
+      // a game's page: its query string (?embed…) built in, its sounds pointing at the decrypted copies
+      page(path, query) {
+        let html = texts[path];
+        if (html == null) return null;
+        html = html.split('new URLSearchParams(location.search)').join('new URLSearchParams(' + JSON.stringify(query) + ')');
+        Object.keys(urls).forEach((k) => { html = html.split("'" + k + "'").join("'" + urls[k] + "'"); });
+        return html;
+      },
+    };
+    const head = '<script>window.EM_PRIVATE = JSON.parse(parent.EM_PRIVATE_JSON); window.EM_QS = parent.EM_QS_TEXT; window.EM_BUNDLE = parent.EM_BUNDLE;'
+      + ' Object.defineProperty(window, "EM_OPENS", { get: () => parent.EM_OPENS }); window.EM_LINK = parent.EM_LINK;<\/script>'; // read when the globe slide is built
+    const frame = document.createElement('iframe');
+    frame.title = 'EM Wrapped';
+    frame.allow = 'autoplay; fullscreen; web-share; clipboard-write';
+    frame.addEventListener('load', () => { $('lock').hidden = true; try { frame.contentWindow.focus(); } catch (e) { /* fine */ } }, { once: true });
+    frame.srcdoc = C.html.replace('<head>', '<head>' + head);
+    document.body.appendChild(frame);
+  }
+
+  // "people have opened their Wrapped": each phone or computer counts once, after a successful unlock. The counter
+  // (a free service) only gets an anonymous ping. If it can't be reached, the globe slide shows its fallback.
+  window.EM_OPENS = null;
+  function count() {
+    const SEEN = 'em-wrapped-2026-counted', LAST = 'em-wrapped-2026-count';
+    let fresh = true, last = 0;
+    try {
+      fresh = !localStorage.getItem(SEEN);
+      last = +localStorage.getItem(LAST) || 0;
+      if (fresh) localStorage.setItem(SEEN, '1'); // marked as it goes out, so a quick reload can't count it twice
+    } catch (e) { /* private mode: counts each time */ }
+    if (!fresh && last) window.EM_OPENS = { value: last, fresh: false }; // straight away; refreshed below
+    fetch('https://abacus.jasoncameron.dev/' + (fresh ? 'hit' : 'get') + '/emw26/opens-74685e0e6e', { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+      .then((r) => r.json())
+      .then((j) => {
+        if (typeof j.value !== 'number') return;
+        window.EM_OPENS = { value: j.value, fresh };
+        try { localStorage.setItem(LAST, String(j.value)); } catch (e) { /* private mode */ }
+      })
+      .catch(() => { /* offline, or the counter's down */ });
+  }
+
+  let last = '';
+  const go = (p) => {
+    last = norm(p);
+    unlock(last).catch((e) => {
+      const wrong = e && e.message === 'pw';
+      if (wrong) store('');
+      bar.hidden = true; form.hidden = false;
+      msg.textContent = 'Enter your password to open your Wrapped.';
+      err.textContent = wrong ? "That password didn't work. Check it and try again." : "Couldn't load it. Check your connection and try again.";
+      if (!wrong) pw.value = last;
+      pw.focus();
+    });
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (norm(pw.value)) go(pw.value); });
+  // a magic link: the password after the #. It's taken out of the address bar straight away.
+  const fromLink = norm(decodeURIComponent(location.hash.slice(1)));
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  window.addEventListener('hashchange', () => location.reload()); // another magic link opened in this tab
+  let saved = '';
+  try { saved = sessionStorage.getItem(KEY) || ''; } catch (e) { /* private mode */ }
+  if (fromLink || saved) go(fromLink || saved);
+  else { form.hidden = false; pw.focus(); }
+})();
+</script>
+</body>
+</html>
